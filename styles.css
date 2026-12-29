@@ -60,6 +60,11 @@ button { cursor: pointer; }
 .panel-heading h3 { margin: 6px 0 0; font-size: 19px; letter-spacing: -.04em; }
 .panel-icon { width: 19px; color: #8493a6; stroke-width: 1.7; }
 .field-group { margin-bottom: 18px; }
+.device-config-toggle { width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: -8px 0 18px; padding: 11px 13px; border: 1px solid #dce6f2; border-radius: 9px; color: #344a63; background: #f7faff; text-align: left; font-size: 12px; font-weight: 800; cursor: pointer; }
+.device-config-toggle.is-configured { color: #187653; border-color: #cfe8dc; background: #f3fbf6; }
+.device-toggle-action { display: inline-flex; align-items: center; gap: 4px; color: #718198; font-size: 10px; white-space: nowrap; }
+.device-toggle-action svg { width: 13px; height: 13px; }
+.device-fields-collapsed { display: none !important; }
 .field-group label { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; font-size: 12px; font-weight: 800; color: #32445c; }
 .field-label-row { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; }
 .field-label-row label { margin-bottom: 0; }

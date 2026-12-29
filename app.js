@@ -108,7 +108,8 @@ function writeDraft(key, values) {
 }
 
 function browserStorageMode() {
-  return localStorage.getItem(STORAGE_MODE_KEY) === 'local' ? 'local' : 'browser';
+  // 首次使用默认写入服务端 config.json，避免依赖手机浏览器的站点存储。
+  return localStorage.getItem(STORAGE_MODE_KEY) === 'browser' ? 'browser' : 'local';
 }
 
 function currentConfig() {
@@ -150,6 +151,15 @@ function scheduleLocalConfigSave() {
       setNotice('error', '本地配置保存失败', error.message);
     }
   }, 250);
+}
+
+if (typeof window !== 'undefined') {
+  window.addEventListener('pagehide', () => {
+    if (storageMode !== 'local') return;
+    clearTimeout(configSaveTimer);
+    const body = JSON.stringify(currentConfig());
+    fetch('/api/config', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body, keepalive: true }).catch(() => {});
+  });
 }
 
 function writeBrowserConfig(config) {
@@ -217,10 +227,23 @@ async function loadLocalConfig() {
   if (!response.ok) throw new Error('无法读取本地配置文件');
   localConfig = await response.json();
   if (localConfig.storageMode !== 'local') return false;
+
+  // 首次切换到服务端保存时，先迁移旧浏览器里残留的设备信息，避免被空 config.json 覆盖。
+  const oldBrowserDevice = readDraft(DEVICE_DRAFT_KEY);
+  const migratedDevice = !localConfig.device?.sn && oldBrowserDevice?.sn && oldBrowserDevice?.sid;
+  if (migratedDevice) {
+    localConfig.device = {
+      sn: String(oldBrowserDevice.sn),
+      sid: String(oldBrowserDevice.sid),
+      accountType: oldBrowserDevice.accountType ?? oldBrowserDevice.account_type ?? 2,
+    };
+  }
+
   storageMode = 'local';
   hydratingConfig = true;
   applyConfig(localConfig);
   hydratingConfig = false;
+  if (migratedDevice) await saveCurrentConfigToFile(localConfig);
   clearBrowserConfig();
   return true;
 }
@@ -436,6 +459,25 @@ function syncMainDeviceFieldsFromTelegram() {
   fields.accountType.value = $('telegramAccountType').value;
 }
 
+function updateDeviceConfigVisibility(forceExpanded = false) {
+  const fieldsBox = $('deviceConfigFields');
+  const toggle = $('deviceConfigToggle');
+  const summary = $('deviceConfigSummary');
+  const action = $('deviceToggleAction');
+  if (!fieldsBox || !toggle || !summary || !action) return;
+  const sn = fields.deviceSn.value.trim();
+  const sid = fields.sid.value.trim();
+  const accountType = fields.accountType.value.trim();
+  const configured = Boolean(sn && sid && accountType && Number.isFinite(Number(accountType)));
+  const collapsed = configured && !forceExpanded;
+  fieldsBox.classList.toggle('device-fields-collapsed', collapsed);
+  toggle.classList.toggle('is-configured', configured);
+  toggle.setAttribute('aria-expanded', String(!collapsed));
+  summary.textContent = configured ? `设备已就绪：${sn}` : '设备信息尚未填写，请填写 SN、SID 和 account_type';
+  action.innerHTML = collapsed ? '修改 <i data-lucide="chevron-down"></i>' : '收起 <i data-lucide="chevron-up"></i>';
+  lucide.createIcons();
+}
+
 function renderSavedDevices() {
   ['savedDevice', 'telegramSavedDevice'].forEach((id) => {
     const select = $(id);
@@ -469,6 +511,7 @@ function saveCurrentDevice() {
   writeSavedDevices(devices);
   renderSavedDevices();
   $('savedDevice').value = JSON.stringify([sn, sid, Number(accountType)]);
+  updateDeviceConfigVisibility();
   setNotice('success', '设备已保存', '设备信息已保存为唯一共享 device，下次可从下拉列表或 Telegram 直接调用。');
 }
 
@@ -481,6 +524,7 @@ function loadSavedDevice(value) {
   fields.accountType.value = String(device[2] ?? 2);
   syncTelegramDeviceFieldsFromMain();
   persistDeviceDraft();
+  updateDeviceConfigVisibility();
   render();
   setNotice('', '设备已调用', '已加载保存的设备信息，可以直接编辑或发送打印。');
 }
@@ -499,6 +543,7 @@ function deleteSavedDevice() {
   persistDeviceDraft();
   render();
   renderSavedDevices();
+  updateDeviceConfigVisibility(true);
   setNotice('', '设备已删除', '已清除唯一共享 device 的设备信息。');
 }
 
@@ -533,6 +578,7 @@ function importDeviceJson() {
   syncTelegramDeviceFieldsFromMain();
   persistDeviceDraft();
   saveCurrentDevice();
+  updateDeviceConfigVisibility();
   render();
   closeJsonImport();
   setNotice('success', '设备 JSON 已导入', `已提取并选中设备 ${sn}。`);
@@ -2337,6 +2383,7 @@ function clearForm() {
   fields.accountType.value = '';
   syncTelegramDeviceFieldsFromMain();
   persistDeviceDraft();
+  updateDeviceConfigVisibility(true);
   contentItems = [
     { type: 'text', columns: [''] },
   ];
@@ -2351,6 +2398,7 @@ function clearForm() {
 [fields.deviceSn, fields.sid, fields.accountType].forEach((element) => element.addEventListener('input', () => {
   syncTelegramDeviceFieldsFromMain();
   persistDeviceDraft();
+  updateDeviceConfigVisibility();
   render();
 }));
 $('telegramSavedDevice').addEventListener('change', (event) => {
@@ -2362,6 +2410,7 @@ $('telegramSavedDevice').addEventListener('change', (event) => {
   fields.accountType.value = String(device[2] ?? 2);
   syncTelegramDeviceFieldsFromMain();
   persistDeviceDraft();
+  updateDeviceConfigVisibility();
   render();
 });
 $('useSavedTelegramDevice').addEventListener('click', () => {
@@ -2375,6 +2424,7 @@ $('useSavedTelegramDevice').addEventListener('click', () => {
   fields.accountType.value = String(device[2] ?? 2);
   syncTelegramDeviceFieldsFromMain();
   persistDeviceDraft();
+  updateDeviceConfigVisibility();
   render();
 });
 $('textPrintNav').addEventListener('click', () => { switchView('textView'); setDeveloperMode(false); });
@@ -2388,6 +2438,11 @@ $('addText').addEventListener('click', () => { contentItems.push({ type: 'text',
 $('addScaledText').addEventListener('click', () => { contentItems.push({ type: 'scaledText', text: '', alignment: 1, height: 1, width: 1 }); renderContentList(); render(); });
 $('addEol').addEventListener('click', () => { contentItems.push({ type: 'eol' }); renderContentList(); render(); });
 $('saveDevice').addEventListener('click', saveCurrentDevice);
+$('deviceConfigToggle').addEventListener('click', () => {
+  const collapsed = $('deviceConfigFields').classList.contains('device-fields-collapsed');
+  if (collapsed) { $('deviceConfigFields').classList.remove('device-fields-collapsed'); updateDeviceConfigVisibility(true); }
+  else updateDeviceConfigVisibility();
+});
 $('importDeviceJson').addEventListener('click', openJsonImport);
 $('savedDevice').addEventListener('change', (event) => loadSavedDevice(event.target.value));
 $('deleteDevice').addEventListener('click', deleteSavedDevice);
@@ -2553,6 +2608,7 @@ $('jsonEditor').addEventListener('input', () => {
 });
 
 renderSavedDevices();
+updateDeviceConfigVisibility();
 $('imageHostProvider').addEventListener('change', () => {
   const isCfBed = $('imageHostProvider').value === 'cfbed';
   $('cfBedFields').classList.toggle('hidden-view', !isCfBed);
@@ -2647,7 +2703,7 @@ if (document.fonts?.ready) document.fonts.ready.then(render);
 pollTelegramStatus();
 setInterval(pollTelegramStatus, 2500);
 loadLocalConfig().then((loaded) => {
-  if (loaded) { updateStorageModeDisplay(); renderContentList(); render(); }
+  if (loaded) { updateStorageModeDisplay(); renderSavedDevices(); updateDeviceConfigVisibility(); renderContentList(); render(); }
   else if (storageMode === 'local') {
     storageMode = 'browser';
     localStorage.setItem(STORAGE_MODE_KEY, storageMode);

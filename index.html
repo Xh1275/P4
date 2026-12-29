@@ -49,30 +49,35 @@
               <i data-lucide="settings-2" class="panel-icon"></i>
             </div>
 
-            <div class="field-group">
-              <label for="deviceSn">设备 SN <span class="required">必填</span></label>
-              <input id="deviceSn" type="text" placeholder="例如：SN202408220001" autocomplete="off" />
-              <p class="field-help">填写小票机背面或管理后台中的设备编号。</p>
-            </div>
+            <button class="device-config-toggle" id="deviceConfigToggle" type="button" aria-expanded="true">
+              <span id="deviceConfigSummary">设备信息尚未填写</span><span class="device-toggle-action" id="deviceToggleAction">收起 <i data-lucide="chevron-up"></i></span>
+            </button>
+            <div id="deviceConfigFields">
+              <div class="field-group">
+                <label for="deviceSn">设备 SN <span class="required">必填</span></label>
+                <input id="deviceSn" type="text" placeholder="例如：SN202408220001" autocomplete="off" />
+                <p class="field-help">填写小票机背面或管理后台中的设备编号。</p>
+              </div>
 
-            <div class="field-group">
-              <label for="sid">设备 SID <span class="required">必填</span></label>
-              <input id="sid" type="text" placeholder="例如：wx-smart-device-sid" autocomplete="off" />
-              <p class="field-help">图片链接中的 sid 参数需要和这里保持一致。</p>
-            </div>
+              <div class="field-group">
+                <label for="sid">设备 SID <span class="required">必填</span></label>
+                <input id="sid" type="text" placeholder="例如：wx-smart-device-sid" autocomplete="off" />
+                <p class="field-help">图片链接中的 sid 参数需要和这里保持一致。</p>
+              </div>
 
-            <div class="field-group">
-              <label for="accountType">account_type <span class="required">必填</span></label>
-              <input id="accountType" type="text" inputmode="numeric" placeholder="例如：2" autocomplete="off" required />
-            </div>
+              <div class="field-group">
+                <label for="accountType">account_type <span class="required">必填</span></label>
+                <input id="accountType" type="text" inputmode="numeric" placeholder="例如：2" autocomplete="off" required />
+              </div>
 
-            <div class="device-save-row">
-              <select id="savedDevice" aria-label="选择已保存设备">
-                <option value="">选择已保存设备</option>
-              </select>
-              <button class="icon-button" id="deleteDevice" type="button" title="删除所选设备" aria-label="删除所选设备"><i data-lucide="trash-2"></i></button>
-              <button class="button device-save-button" id="saveDevice" type="button"><i data-lucide="save"></i><span>保存当前设备</span></button>
-              <button class="button device-import-button" id="importDeviceJson" type="button"><i data-lucide="file-input"></i><span>从 JSON 导入</span></button>
+              <div class="device-save-row">
+                <select id="savedDevice" aria-label="选择已保存设备">
+                  <option value="">选择已保存设备</option>
+                </select>
+                <button class="icon-button" id="deleteDevice" type="button" title="删除所选设备" aria-label="删除所选设备"><i data-lucide="trash-2"></i></button>
+                <button class="button device-save-button" id="saveDevice" type="button"><i data-lucide="save"></i><span>保存当前设备</span></button>
+                <button class="button device-import-button" id="importDeviceJson" type="button"><i data-lucide="file-input"></i><span>从 JSON 导入</span></button>
+              </div>
             </div>
 
             <div class="field-divider"></div>
@@ -124,7 +129,7 @@
               <button class="button secondary" id="clearForm" type="button"><i data-lucide="eraser"></i><span>清空内容</span></button>
               <button class="button primary" id="printButton" type="button"><i data-lucide="printer"></i><span>发送打印</span></button>
             </div>
-            <p class="form-note"><i data-lucide="shield-check"></i>设备 SN、SID、account_type 和 Telegram 配置会保存在当前浏览器，下次打开程序自动恢复。</p>
+            <p class="form-note"><i data-lucide="shield-check"></i>设备信息默认保存在 Termux 项目目录的 config.json，不依赖浏览器缓存。</p>
           </section>
 
           <section class="right-column">
@@ -273,7 +278,7 @@
             <section class="panel form-panel settings-panel">
               <div class="panel-heading"><div><p class="panel-index">01 / IMAGE HOST</p><h3>图床设置</h3></div><i data-lucide="cloud-upload" class="panel-icon"></i></div>
               <form id="imageHostForm">
-                <div class="field-group"><label for="storageMode">配置存储位置</label><select id="storageMode"><option value="browser">浏览器存储</option><option value="local">本地配置文件</option></select><p class="field-help" id="storageModeStatus">当前使用浏览器存储</p></div>
+                <div class="field-group"><label for="storageMode">配置存储位置</label><select id="storageMode"><option value="local" selected>本地配置文件（推荐）</option><option value="browser">浏览器存储</option></select><p class="field-help" id="storageModeStatus">设备信息默认保存在 Termux 项目目录</p></div>
                 <div class="field-group"><label for="imageHostProvider">图床服务</label><select id="imageHostProvider"><option value="imgchr">路过图床（Imgchr）</option><option value="cfbed">CloudFlare ImgBed</option></select><p class="field-help">路过图床无需额外配置；CloudFlare ImgBed 需要填写你部署的站点地址。</p></div>
                 <div id="cfBedFields" class="cfbed-fields hidden-view">
                   <div class="field-group"><label for="cfBedBaseUrl">站点地址 <span class="required">必填</span></label><input id="cfBedBaseUrl" type="url" placeholder="例如：https://img.example.com" autocomplete="url" spellcheck="false" /><p class="field-help">填写 CloudFlare ImgBed 根地址，程序会请求该站点的 <span class="mono">/upload</span> 接口。</p></div>

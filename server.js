@@ -51,7 +51,7 @@ function log(level, message, detail = '') {
 }
 
 const DEFAULT_APP_CONFIG = {
-  storageMode: 'browser',
+  storageMode: 'local',
   device: { sn: '', sid: '', accountType: 2 },
   telegram: {
     apiBase: DEFAULT_TELEGRAM_API, token: '',
@@ -87,7 +87,7 @@ function mergeConfig(raw = {}) {
   const sharedDevice = device.sn && device.sid ? device : savedDevices[0] || {};
   const { device_sn: _device_sn, deviceSn: _deviceSn, sid: _sid, accountType: _accountType, account_type: _account_type, ...telegramSettings } = telegram;
   return {
-    storageMode: source.storageMode === 'local' ? 'local' : 'browser',
+    storageMode: source.storageMode === 'browser' ? 'browser' : 'local',
     device: { sn: String(sharedDevice.sn || ''), sid: String(sharedDevice.sid || ''), accountType: normalizeAccountType(sharedDevice.account_type ?? sharedDevice.accountType ?? device.account_type ?? device.accountType ?? savedDevices[0]?.account_type) },
     telegram: {
       ...DEFAULT_APP_CONFIG.telegram,
