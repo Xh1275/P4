@@ -9,6 +9,10 @@ const TELEGRAM_DRAFT_KEY = 'wechat-printer.telegram-draft';
 const IMAGE_HOST_KEY = 'wechat-printer.image-host';
 const STORAGE_MODE_KEY = 'wechat-printer.storage-mode';
 const PAPER_WIDTH_STORAGE_KEY = 'wechat-printer.paper-width';
+const TEMPLATES_STORAGE_KEY = 'wechat-printer.templates';
+const MAX_TEMPLATE_COUNT = 30;
+const MAX_EXCEL_ROWS = 40;
+const MAX_EXCEL_COLS = 16;
 const TEXT_LINE_CAPACITY = 32;
 const UINT32_MAX = 4294967295;
 const DEFAULT_CACHE_EXPIRE_DAYS = 7;
@@ -1351,10 +1355,11 @@ function loadImageFromUrl(url) {
 function characterWidth(character) {
   const codePoint = character.codePointAt(0);
   if (codePoint > 0xff || /[\u1100-\u11ff\u2e80-\u9fff\uac00-\ud7af\uff01-\uff60\uffe0-\uffe6]/u.test(character)) return 2;
-  if (character === '8') return 1.45;
-  if (/[MWmw@#%&]/.test(character)) return 1.4;
-  if (/[1\s.,:;!'`|iIl\[\]()]/.test(character)) return 1;
   return 1;
+}
+
+function textUnits(value) {
+  return Array.from(String(value ?? '')).reduce((sum, character) => sum + characterWidth(character), 0);
 }
 
 function splitTextIntoLines(text, capacity = TEXT_LINE_CAPACITY) {
@@ -1946,7 +1951,387 @@ async function printReceipt() {
   }
 }
 
+function clonePlain(value) {
+  return JSON.parse(JSON.stringify(value));
+}
+
+function serializeContentItem(item) {
+  const copy = clonePlain(item);
+  if (copy.type === 'image') {
+    delete copy.processedDataUrl;
+    delete copy.sourceDataUrl;
+  }
+  if (copy.type === 'qrcode') {
+    delete copy.qrPrintUrl;
+    delete copy.qrPrintCacheKey;
+  }
+  if (copy.type === 'text') {
+    delete copy.textPrintUrl;
+    delete copy.textPrintCacheKey;
+  }
+  return copy;
+}
+
+function serializeContentItems(items) {
+  return (items || []).map(serializeContentItem);
+}
+
+function readTemplates() {
+  try {
+    const list = JSON.parse(localStorage.getItem(TEMPLATES_STORAGE_KEY) || '[]');
+    return Array.isArray(list) ? list : [];
+  } catch {
+    return [];
+  }
+}
+
+function writeTemplates(list) {
+  try {
+    localStorage.setItem(TEMPLATES_STORAGE_KEY, JSON.stringify(list.slice(0, MAX_TEMPLATE_COUNT)));
+  } catch (error) {
+    throw new Error('模板保存失败，浏览器存储可能已满或不可用');
+  }
+}
+
+function renderTemplateOptions() {
+  const select = $('savedTemplate');
+  if (!select) return;
+  const list = readTemplates().slice().sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
+  const current = select.value;
+  select.innerHTML = '<option value="">选择已保存模板</option>' + list.map((item) => {
+    const label = `${escapeHtml(item.name || '未命名')} · ${new Date(item.updatedAt || Date.now()).toLocaleString('zh-CN', { hour12: false })}`;
+    return `<option value="${escapeAttribute(item.id)}">${label}</option>`;
+  }).join('');
+  if (current && list.some((item) => item.id === current)) select.value = current;
+}
+
+function saveCurrentTemplate() {
+  const name = ($('templateName')?.value || '').trim();
+  if (!name) {
+    setNotice('error', '请填写模板名称', '保存前先给模板起一个名字，例如“销售小票”。');
+    $('templateName')?.focus();
+    return;
+  }
+  if (!contentItems.length || contentItems.every((item) => {
+    if (item.type === 'text') return !textColumnValues(item).some((value) => printableText(value).trim());
+    if (item.type === 'qrcode') return !printableText(item.value).trim();
+    if (item.type === 'image') return !(item.url || '').trim() && !item.uploadedUrl;
+    if (item.type === 'scaledText') return !printableText(item.text).trim();
+    if (item.type === 'table') return !(item.rows || []).some((row) => row.some((value) => printableText(value).trim()));
+    return item.type === 'eol';
+  })) {
+    setNotice('error', '没有可保存的内容', '请先添加文字、表格、图片或二维码，再保存模板。');
+    return;
+  }
+  const list = readTemplates();
+  const existing = list.find((item) => item.name === name);
+  const payload = {
+    id: existing?.id || `tpl_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`,
+    name,
+    updatedAt: Date.now(),
+    paperWidthDots,
+    items: serializeContentItems(contentItems),
+  };
+  const next = existing
+    ? list.map((item) => (item.id === existing.id ? payload : item))
+    : [payload, ...list];
+  try {
+    writeTemplates(next);
+  } catch (error) {
+    setNotice('error', '保存失败', error.message);
+    return;
+  }
+  renderTemplateOptions();
+  if ($('savedTemplate')) $('savedTemplate').value = payload.id;
+  setNotice('success', '模板已保存', `“${name}”已保存在本机浏览器，下次可直接加载。`);
+}
+
+function loadSelectedTemplate() {
+  const id = $('savedTemplate')?.value || '';
+  if (!id) {
+    setNotice('error', '请先选择模板', '在下拉列表中选择一个已保存的模板，再点加载。');
+    return;
+  }
+  const template = readTemplates().find((item) => item.id === id);
+  if (!template) {
+    setNotice('error', '模板不存在', '该模板可能已被删除，请重新选择。');
+    renderTemplateOptions();
+    return;
+  }
+  contentItems = serializeContentItems(template.items || []).map((item) => clonePlain(item));
+  if (!contentItems.length) contentItems = [{ type: 'text', columns: [''] }];
+  if (Number.isFinite(Number(template.paperWidthDots))) {
+    paperWidthDots = normalizePaperWidth(template.paperWidthDots);
+    try { localStorage.setItem(PAPER_WIDTH_STORAGE_KEY, String(paperWidthDots)); } catch {}
+  }
+  if ($('templateName')) $('templateName').value = template.name || '';
+  renderContentList();
+  render();
+  setNotice('success', '模板已加载', `已载入“${template.name || '未命名'}”，可继续修改后打印。`);
+}
+
+function deleteSelectedTemplate() {
+  const id = $('savedTemplate')?.value || '';
+  if (!id) {
+    setNotice('error', '请先选择模板', '选择要删除的模板后再点删除。');
+    return;
+  }
+  const list = readTemplates();
+  const target = list.find((item) => item.id === id);
+  if (!target) {
+    renderTemplateOptions();
+    return;
+  }
+  if (!window.confirm(`确定删除模板“${target.name}”？`)) return;
+  writeTemplates(list.filter((item) => item.id !== id));
+  renderTemplateOptions();
+  if ($('templateName')?.value === target.name) $('templateName').value = '';
+  setNotice('success', '模板已删除', `“${target.name}”已从本机浏览器移除。`);
+}
+
+function sheetCellText(value) {
+  if (value == null || value === '') return '';
+  if (typeof value === 'number' && Number.isFinite(value)) {
+    return String(value);
+  }
+  return String(value).replace(/\r\n/g, '\n').trim();
+}
+
+let excelImportState = null;
+
+function columnIndexToLetter(index) {
+  let n = Math.max(1, Number(index) || 1);
+  let result = '';
+  while (n > 0) {
+    n -= 1;
+    result = String.fromCharCode(65 + (n % 26)) + result;
+    n = Math.floor(n / 26);
+  }
+  return result;
+}
+
+function matrixBounds(matrix) {
+  const rows = Array.isArray(matrix) ? matrix.length : 0;
+  const cols = rows ? Math.max(0, ...matrix.map((row) => (Array.isArray(row) ? row.length : 0))) : 0;
+  return { rows, cols };
+}
+
+function excelRowsToTableItem(matrix) {
+  const width = Math.min(MAX_EXCEL_COLS, Math.max(1, ...matrix.map((row) => row.length)));
+  const rows = matrix
+    .map((row) => Array.from({ length: width }, (_, index) => sheetCellText(row[index])))
+    .filter((row) => row.some((value) => value.trim()))
+    .slice(0, MAX_EXCEL_ROWS);
+  if (!rows.length) throw new Error('所选范围内没有可打印内容');
+
+  // 按内容字宽估列权重，避免平均列在窄纸上挤在一起
+  const weights = Array.from({ length: width }, (_, col) => {
+    let maxUnits = 2;
+    rows.forEach((row) => {
+      maxUnits = Math.max(maxUnits, textUnits(row[col] || ''));
+    });
+    return Math.max(1, Math.min(20, Math.round(maxUnits)));
+  });
+  const total = weights.reduce((sum, value) => sum + value, 0) || width;
+  const columns = weights.map((weight) => ({
+    width: Math.max(1, Math.round((weight / total) * 32)),
+    alignment: 0,
+  }));
+  return { type: 'table', columns, rows, height: 0, width: 0 };
+}
+
+function sliceExcelMatrix(matrix, startRow, endRow, startCol, endCol) {
+  const bounds = matrixBounds(matrix);
+  const r0 = Math.max(1, Number(startRow) || 1) - 1;
+  const r1 = Math.min(bounds.rows, Math.max(r0 + 1, Number(endRow) || bounds.rows)) - 1;
+  const c0 = Math.max(1, Number(startCol) || 1) - 1;
+  const c1 = Math.min(bounds.cols, Math.max(c0 + 1, Number(endCol) || bounds.cols)) - 1;
+  const sliced = [];
+  for (let r = r0; r <= r1; r += 1) {
+    const source = matrix[r] || [];
+    const row = [];
+    for (let c = c0; c <= c1; c += 1) row.push(source[c]);
+    sliced.push(row);
+  }
+  return {
+    matrix: sliced,
+    used: {
+      startRow: r0 + 1,
+      endRow: r1 + 1,
+      startCol: c0 + 1,
+      endCol: c1 + 1,
+      colCount: c1 - c0 + 1,
+      rowCount: r1 - r0 + 1,
+    },
+  };
+}
+
+function getExcelSheetMatrix(sheetName) {
+  if (!excelImportState?.workbook) return [];
+  if (excelImportState.cache[sheetName]) return excelImportState.cache[sheetName];
+  const sheet = excelImportState.workbook.Sheets[sheetName];
+  const matrix = XLSX.utils.sheet_to_json(sheet, { header: 1, raw: false, defval: '' });
+  excelImportState.cache[sheetName] = Array.isArray(matrix) ? matrix : [];
+  return excelImportState.cache[sheetName];
+}
+
+function closeExcelImportModal() {
+  const modal = $('excelImportModal');
+  if (modal) modal.classList.add('hidden');
+  excelImportState = null;
+}
+
+function openExcelImportModal() {
+  const modal = $('excelImportModal');
+  if (!modal || !excelImportState) return;
+  $('excelFileName').textContent = `文件：${excelImportState.fileName}`;
+  const select = $('excelSheetSelect');
+  select.innerHTML = excelImportState.sheetNames.map((name) => `<option value="${escapeAttribute(name)}">${escapeHtml(name)}</option>`).join('');
+  select.value = excelImportState.sheetNames[0];
+  modal.classList.remove('hidden');
+  lucide.createIcons();
+  refreshExcelImportForm();
+}
+
+function refreshExcelImportForm() {
+  if (!excelImportState) return;
+  const sheetName = $('excelSheetSelect')?.value || excelImportState.sheetNames[0];
+  const matrix = getExcelSheetMatrix(sheetName);
+  const bounds = matrixBounds(matrix);
+  const maxRow = Math.max(1, bounds.rows);
+  const maxCol = Math.max(1, bounds.cols);
+  const startRow = $('excelStartRow');
+  const endRow = $('excelEndRow');
+  const startCol = $('excelStartCol');
+  const endCol = $('excelEndCol');
+  [startRow, endRow].forEach((input) => { input.min = 1; input.max = maxRow; });
+  [startCol, endCol].forEach((input) => { input.min = 1; input.max = maxCol; });
+  if (!excelImportState.initialized || excelImportState.activeSheet !== sheetName) {
+    startRow.value = 1;
+    endRow.value = maxRow;
+    startCol.value = 1;
+    endCol.value = maxCol;
+    excelImportState.activeSheet = sheetName;
+    excelImportState.initialized = true;
+  }
+  startRow.value = Math.min(maxRow, Math.max(1, Number(startRow.value) || 1));
+  endRow.value = Math.min(maxRow, Math.max(Number(startRow.value) || 1, Number(endRow.value) || maxRow));
+  startCol.value = Math.min(maxCol, Math.max(1, Number(startCol.value) || 1));
+  endCol.value = Math.min(maxCol, Math.max(Number(startCol.value) || 1, Number(endCol.value) || maxCol));
+  updateExcelImportPreview();
+}
+
+function updateExcelImportPreview() {
+  if (!excelImportState) return;
+  const sheetName = $('excelSheetSelect').value;
+  const matrix = getExcelSheetMatrix(sheetName);
+  const { matrix: sliced, used } = sliceExcelMatrix(
+    matrix,
+    $('excelStartRow').value,
+    $('excelEndRow').value,
+    $('excelStartCol').value,
+    $('excelEndCol').value,
+  );
+  const headerOn = Boolean($('excelHeaderRow')?.checked);
+  const previewRows = sliced.slice(0, 8);
+  const colCount = used.colCount;
+  const willTruncateCols = colCount > MAX_EXCEL_COLS;
+  const willTruncateRows = used.rowCount > MAX_EXCEL_ROWS;
+  const printCols = Math.min(MAX_EXCEL_COLS, colCount);
+  const printRows = Math.min(MAX_EXCEL_ROWS, used.rowCount);
+  $('excelPreviewMeta').textContent = [
+    `工作表「${sheetName}」`,
+    `范围 ${used.startRow}-${used.endRow} 行 × ${columnIndexToLetter(used.startCol)}-${columnIndexToLetter(used.endCol)} 列`,
+    `将导入约 ${printRows} 行 × ${printCols} 列`,
+    willTruncateCols ? `（列数超过 ${MAX_EXCEL_COLS}，右侧会被截断）` : '',
+    willTruncateRows ? `（行数超过 ${MAX_EXCEL_ROWS}，下方会被截断）` : '',
+  ].filter(Boolean).join(' · ');
+
+  const table = $('excelPreviewTable');
+  const thead = `<thead><tr>${Array.from({ length: printCols }, (_, i) => `<th>${columnIndexToLetter(used.startCol + i)}</th>`).join('')}</tr></thead>`;
+  const tbody = previewRows.map((row, rowIndex) => {
+    const cells = Array.from({ length: printCols }, (_, i) => `<td>${escapeHtml(sheetCellText(row[i]))}</td>`).join('');
+    return `<tr class="${headerOn && rowIndex === 0 ? 'is-header' : ''}">${cells}</tr>`;
+  }).join('') || `<tr><td colspan="${printCols}">（空）</td></tr>`;
+  table.innerHTML = thead + `<tbody>${tbody}</tbody>`;
+}
+
+async function importExcelFile(file) {
+  if (typeof XLSX === 'undefined') throw new Error('Excel 解析库未加载，请检查网络后刷新页面');
+  const buffer = await file.arrayBuffer();
+  const workbook = XLSX.read(buffer, { type: 'array', cellDates: true });
+  if (!workbook.SheetNames?.length) throw new Error('工作簿中没有工作表');
+  excelImportState = {
+    workbook,
+    fileName: file.name || 'workbook.xlsx',
+    sheetNames: workbook.SheetNames.slice(),
+    cache: {},
+    initialized: false,
+    activeSheet: '',
+  };
+  openExcelImportModal();
+}
+
+function confirmExcelImport() {
+  if (!excelImportState) return;
+  try {
+    const sheetName = $('excelSheetSelect').value;
+    const matrix = getExcelSheetMatrix(sheetName);
+    const { matrix: sliced, used } = sliceExcelMatrix(
+      matrix,
+      $('excelStartRow').value,
+      $('excelEndRow').value,
+      $('excelStartCol').value,
+      $('excelEndCol').value,
+    );
+    const item = excelRowsToTableItem(sliced);
+    const onlyEmptyText = contentItems.length === 1 && contentItems[0].type === 'text' && !textColumnValues(contentItems[0]).some((value) => printableText(value).trim());
+    if (onlyEmptyText) contentItems = [item];
+    else contentItems.push(item);
+    renderContentList();
+    render();
+    const notes = [];
+    if (used.colCount > MAX_EXCEL_COLS) notes.push(`列已截到 ${MAX_EXCEL_COLS}`);
+    if (used.rowCount > MAX_EXCEL_ROWS) notes.push(`行已截到 ${MAX_EXCEL_ROWS}`);
+    setNotice(
+      'success',
+      'Excel 已导入',
+      `已从「${sheetName}」导入 ${item.rows.length} 行 × ${item.columns.length} 列${notes.length ? '；' + notes.join('，') : ''}。可在列表中继续删行、改列宽后打印。`,
+    );
+    closeExcelImportModal();
+  } catch (error) {
+    setNotice('error', 'Excel 导入失败', error.message || '无法生成表格');
+  }
+}
+
+async function importWordFile(file) {
+  if (typeof mammoth === 'undefined') throw new Error('Word 解析库未加载，请检查网络后刷新页面');
+  const buffer = await file.arrayBuffer();
+  const result = await mammoth.extractRawText({ arrayBuffer: buffer });
+  const paragraphs = String(result.value || '')
+    .replace(/\r\n/g, '\n')
+    .split(/\n+/)
+    .map((line) => line.trim())
+    .filter(Boolean);
+  if (!paragraphs.length) throw new Error('未从 Word 中提取到可用文字');
+  const items = paragraphs.slice(0, 60).map((text) => ({
+    type: 'text',
+    columns: [text],
+    alignment: 0,
+    width: 0,
+    height: 0,
+    printAsImage: false,
+  }));
+  const onlyEmptyText = contentItems.length === 1 && contentItems[0].type === 'text' && !textColumnValues(contentItems[0]).some((value) => printableText(value).trim());
+  if (onlyEmptyText) contentItems = items;
+  else contentItems.push(...items);
+  renderContentList();
+  render();
+  setNotice('success', 'Word 已导入', `已抽取 ${items.length} 段文字；复杂排版、页眉页脚和图片不会保留，请在列表中微调。`);
+}
+
 function clearForm() {
+
   fields.deviceSn.value = '';
   fields.sid.value = '';
   fields.accountType.value = '';
@@ -2013,6 +2398,47 @@ $('telegramForm').addEventListener('submit', (event) => {
   else startTelegram();
 });
 $('clearForm').addEventListener('click', clearForm);
+$('saveTemplate')?.addEventListener('click', saveCurrentTemplate);
+$('loadTemplate')?.addEventListener('click', loadSelectedTemplate);
+$('deleteTemplate')?.addEventListener('click', deleteSelectedTemplate);
+$('importExcel')?.addEventListener('click', () => $('excelFileInput')?.click());
+$('importWord')?.addEventListener('click', () => $('wordFileInput')?.click());
+$('excelFileInput')?.addEventListener('change', async (event) => {
+  const file = event.target.files?.[0];
+  event.target.value = '';
+  if (!file) return;
+  try {
+    await importExcelFile(file);
+  } catch (error) {
+    excelImportState = null;
+    setNotice('error', 'Excel 导入失败', error.message || '无法解析该文件');
+  }
+});
+$('closeExcelImport')?.addEventListener('click', closeExcelImportModal);
+$('cancelExcelImport')?.addEventListener('click', closeExcelImportModal);
+$('confirmExcelImport')?.addEventListener('click', confirmExcelImport);
+$('excelSheetSelect')?.addEventListener('change', () => {
+  if (excelImportState) excelImportState.initialized = false;
+  refreshExcelImportForm();
+});
+['excelStartRow', 'excelEndRow', 'excelStartCol', 'excelEndCol'].forEach((id) => {
+  $(id)?.addEventListener('change', updateExcelImportPreview);
+  $(id)?.addEventListener('input', updateExcelImportPreview);
+});
+$('excelHeaderRow')?.addEventListener('change', updateExcelImportPreview);
+$('excelImportModal')?.addEventListener('click', (event) => {
+  if (event.target === $('excelImportModal')) closeExcelImportModal();
+});
+$('wordFileInput')?.addEventListener('change', async (event) => {
+  const file = event.target.files?.[0];
+  event.target.value = '';
+  if (!file) return;
+  try {
+    await importWordFile(file);
+  } catch (error) {
+    setNotice('error', 'Word 导入失败', error.message || '无法解析该文件');
+  }
+});
 $('paperWidthSelect').addEventListener('change', (event) => {
   paperWidthDots = normalizePaperWidth(event.target.value);
   try { localStorage.setItem(PAPER_WIDTH_STORAGE_KEY, String(paperWidthDots)); } catch {}
@@ -2213,6 +2639,7 @@ function updateStorageModeDisplay() {
   $('storageModeStatus').textContent = storageMode === 'local' ? '当前从本地 config.json 读取' : '当前使用浏览器存储';
 }
 updateStorageModeDisplay();
+renderTemplateOptions();
 renderContentList();
 render();
 lucide.createIcons();

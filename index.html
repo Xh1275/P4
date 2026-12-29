@@ -99,6 +99,25 @@
                 <button class="add-eol-button" id="addEol" type="button"><i data-lucide="corner-down-left"></i><span>添加空行</span></button>
               </div>
             </div>
+            
+            <div class="template-row" aria-label="小票模板">
+              <input id="templateName" type="text" maxlength="40" placeholder="模板名称，例如：销售小票" aria-label="模板名称" />
+              <button class="button template-save-button" id="saveTemplate" type="button"><i data-lucide="bookmark-plus"></i><span>保存模板</span></button>
+              <select id="savedTemplate" aria-label="选择已保存模板">
+                <option value="">选择已保存模板</option>
+              </select>
+              <button class="button secondary template-load-button" id="loadTemplate" type="button"><i data-lucide="folder-open"></i><span>加载</span></button>
+              <button class="icon-button" id="deleteTemplate" type="button" title="删除所选模板" aria-label="删除所选模板"><i data-lucide="trash-2"></i></button>
+            </div>
+
+            <div class="import-row" aria-label="从 Office 文件导入">
+              <button class="button secondary import-office-button" id="importExcel" type="button"><i data-lucide="sheet"></i><span>Excel 转表格</span></button>
+              <button class="button secondary import-office-button" id="importWord" type="button"><i data-lucide="file-text"></i><span>Word 抽文本</span></button>
+              <input id="excelFileInput" type="file" accept=".xlsx,.xls,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel" class="hidden-file-input" aria-hidden="true" />
+              <input id="wordFileInput" type="file" accept=".docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document" class="hidden-file-input" aria-hidden="true" />
+              <p class="field-help import-help">Excel 可选工作表和行列范围后再导入；Word 只抽取正文段落，复杂版式不会保留。</p>
+            </div>
+
             <div id="contentList" class="content-list"></div>
 
             <div class="actions-row">
@@ -132,7 +151,7 @@
                   <div class="receipt-content" id="receiptContent"></div>
                   </div>
                 </div>
-              <div class="preview-caption"><span class="caption-dot"></span><span>图片、二维码和铺满纸宽的文字会按所选纸宽生成黑白预览；发送打印前会自动上传图床。</span></div>
+              <div class="preview-caption"><span class="caption-dot"></span><span>原生文字按实机一行 32 个英数预览。图片和二维码仍是打印机固定方块。模板保存在本机浏览器；Excel/Word 导入后可再编辑。</span></div>
             </div>
 
             <div class="panel json-panel">
@@ -294,7 +313,56 @@
         <div class="crop-actions"><button class="button secondary" id="cancelJsonImport" type="button">取消</button><button class="button primary" id="confirmJsonImport" type="button"><i data-lucide="file-input"></i><span>导入并选中</span></button></div>
       </div>
     </div>
-    <div class="crop-modal hidden" id="cropModal" role="dialog" aria-modal="true" aria-labelledby="cropModalTitle">
+        <div class="crop-modal hidden" id="excelImportModal" role="dialog" aria-modal="true" aria-labelledby="excelImportModalTitle">
+      <div class="crop-dialog excel-import-dialog">
+        <div class="crop-dialog-head">
+          <div>
+            <p class="panel-index">EXCEL IMPORT</p>
+            <h3 id="excelImportModalTitle">选择要打印的表格范围</h3>
+          </div>
+          <button class="icon-button" id="closeExcelImport" type="button" title="关闭" aria-label="关闭"><i data-lucide="x"></i></button>
+        </div>
+        <p class="field-help excel-import-help">选择工作表和起止行列。小票表格最多 16 列；行过多会截断到 40 行。导入后仍可在内容列表里删行、改列宽和对齐。</p>
+        <p class="excel-file-name" id="excelFileName"></p>
+        <div class="excel-import-grid">
+          <label class="excel-field">
+            <span>工作表</span>
+            <select id="excelSheetSelect" aria-label="工作表"></select>
+          </label>
+          <label class="excel-field">
+            <span>起始行</span>
+            <input id="excelStartRow" type="number" min="1" step="1" value="1" aria-label="起始行" />
+          </label>
+          <label class="excel-field">
+            <span>结束行</span>
+            <input id="excelEndRow" type="number" min="1" step="1" value="1" aria-label="结束行" />
+          </label>
+          <label class="excel-field">
+            <span>起始列</span>
+            <input id="excelStartCol" type="number" min="1" step="1" value="1" aria-label="起始列" />
+          </label>
+          <label class="excel-field">
+            <span>结束列</span>
+            <input id="excelEndCol" type="number" min="1" step="1" value="1" aria-label="结束列" />
+          </label>
+          <label class="excel-check">
+            <input id="excelHeaderRow" type="checkbox" checked />
+            <span>第一行当表头（仍会打印，只是预览时标出来）</span>
+          </label>
+        </div>
+        <div class="excel-preview-box">
+          <div class="excel-preview-meta" id="excelPreviewMeta">请选择范围</div>
+          <div class="excel-preview-table-wrap">
+            <table class="excel-preview-table" id="excelPreviewTable"><tbody></tbody></table>
+          </div>
+        </div>
+        <div class="crop-actions">
+          <button class="button secondary" id="cancelExcelImport" type="button">取消</button>
+          <button class="button primary" id="confirmExcelImport" type="button"><i data-lucide="table-2"></i><span>生成表格节点</span></button>
+        </div>
+      </div>
+    </div>
+<div class="crop-modal hidden" id="cropModal" role="dialog" aria-modal="true" aria-labelledby="cropModalTitle">
       <div class="crop-dialog">
         <div class="crop-dialog-head"><div><p class="panel-index">IMAGE EDITOR</p><h3 id="cropModalTitle">热敏黑白预览</h3></div><button class="icon-button" id="closeCropModal" type="button" title="关闭裁剪窗口" aria-label="关闭裁剪窗口"><i data-lucide="x"></i></button></div>
         <div class="crop-workspace" id="cropWorkspace"><div class="crop-stage" id="cropStage"><canvas id="cropCanvas"></canvas><div class="crop-selection" id="cropSelection"><span class="crop-handle crop-handle-nw"></span><span class="crop-handle crop-handle-ne"></span><span class="crop-handle crop-handle-sw"></span><span class="crop-handle crop-handle-se"></span></div></div><div class="crop-result hidden" id="cropResult"><span>处理预览</span><canvas id="cropPreviewCanvas" width="576" height="576"></canvas></div></div>
@@ -305,6 +373,8 @@
       </div>
     </div>
     <script src="https://cdn.jsdelivr.net/npm/qrcodejs@1.0.0/qrcode.min.js"></script>
+    <script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/mammoth/1.8.0/mammoth.browser.min.js"></script>
     <script src="printable-text.js"></script>
     <script src="print-layout.js"></script>
     <script src="print-response.js"></script>
